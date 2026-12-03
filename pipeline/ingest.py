@@ -9,6 +9,7 @@ from sqlalchemy import text
 from pipeline.db import engine
 from pipeline.adapters.pdf import read_pdf
 from pipeline.models import Page
+from pipeline.extract import extract_entities
 
 ORIGINALS = Path("data/originals")
 
@@ -75,6 +76,7 @@ def ingest_file(path: Path) -> str:
                     "method": page.method,
                 }
             )
+    extract_entities(doc_id)
     return status
 
 def ingest_folder(path: Path):
