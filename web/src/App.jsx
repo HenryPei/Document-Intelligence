@@ -16,8 +16,9 @@ function App() {
   const [selectedProject, setSelectedProject] = useState(null);
   const [newProjectName, setNewProjectName] = useState("");
   const [selectedDocs, setSelectedDocs] = useState(new Set());
-  const [apiKey, setApiKey] = useState(localStorage.getItem("apiKey") || "");
-  const [loggedIn, setLoggedIn] = useState(localStorage.getItem("apiKey"));
+  const [apiKey, setApiKey] = useState(sessionStorage.getItem("apiKey") || "");
+  const [loggedIn, setLoggedIn] = useState(sessionStorage.getItem("apiKey"));
+  const [summary, setSummary] = useState(null)
 
   function authFetch(url, options = {}) {
     return fetch(url, {
@@ -78,6 +79,7 @@ async function loadDocuments() {
 }
 
   async function loadPage(docId, pageNum) {
+    loadSummary(docId)
     const response = await authFetch(`http://localhost:8000/documents/${docId}/pages`);
     const data = await response.json();
     setPage({ ...data, scrollTo: pageNum });
@@ -101,6 +103,13 @@ async function loadDocuments() {
     setPage(null);
   }
 
+  async function loadSummary(docId) {
+    const response = await authFetch(`http://localhost:8000/documents/${docId}/summary`)
+    if (!response.ok) {setSummary(null); return; }
+    const data = await response.json()
+    setSummary(data.content)
+  }
+
   const isSearching = results.length > 0 || query.length > 0;
 if (!loggedIn) return (
     <div>
@@ -111,7 +120,7 @@ if (!loggedIn) return (
             headers: { Authorization: `Bearer ${apiKey}` }
           });
           if (r.ok) {
-            localStorage.setItem("apiKey", apiKey);
+            sessionStorage.setItem("apiKey", apiKey);
             setLoggedIn(true);
           } else {
             alert("Wrong password");
@@ -146,7 +155,7 @@ else return (
       </div>
       <div style={{ flex: 1, padding: "16px" }}>
         <h1>CEDIB Document Search</h1>
-        <button onClick={() => { localStorage.removeItem("apiKey"); setLoggedIn(false); }}>Logout</button>
+        <button onClick={() => { sessionStorage.removeItem("apiKey"); setLoggedIn(false); }}>Logout</button>
         <form onSubmit={handleSearch}>
           <input
             type="text"
@@ -219,7 +228,7 @@ else return (
             )}
             <ul style={{ listStyle: "none", padding: 0 }}>
               {documents.map((doc) => (
-                <li key={doc.document_id} onClick={() => loadPage(doc.document_id, 1)} style={{ cursor: "pointer", display: "flex", alignItems: "center", gap: "8px" }}>
+                <li key={doc.document_id} onClick={() => loadPage(doc.document_id, null)} style={{ cursor: "pointer", display: "flex", alignItems: "center", gap: "8px" }}>
                   <input
                     type="checkbox"
                     checked={selectedDocs.has(doc.document_id)}
@@ -258,7 +267,7 @@ else return (
           justifyContent: "center",
           alignItems: "center",
           zIndex: 1000,
-        }} onClick={() => setPage(null)}>
+        }} onClick={() => { setPage(null); setSummary(null); }}>
           <div style={{
             backgroundColor: "white",
             width: "80%",
@@ -268,7 +277,13 @@ else return (
             borderRadius: "8px",
           }} onClick={(e) => e.stopPropagation()}>
             <h2>{page.filename}</h2>
-            <button onClick={() => setPage(null)}>✕ Close</button>
+            <button onClick={() => { setPage(null); setSummary(null); }}>✕ Close</button>
+            {summary && (
+              <div style={{ padding: '16px', marginBottom: '16px', background: '#f5f5f5', borderRadius: '8px' }}>
+                <h3>Summary</h3>
+                <p>{summary.summary}</p>
+              </div>
+            )}
             {page.pages.map((p) => (
               <div key={p.page_number} id={`page-${p.page_number}`} style={{
                 borderTop: "1px solid #ccc",

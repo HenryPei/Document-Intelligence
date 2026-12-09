@@ -31,7 +31,7 @@ def already_ingested(sha: str) -> bool:
 def ingest_file(path: Path) -> str:
     sha = file_sha256(path)
     if already_ingested(sha):
-        return "duplicate"
+        return "duplicate", None
 
     ORIGINALS.mkdir(parents=True, exist_ok=True)
     stored = ORIGINALS / f"{sha}.pdf"
@@ -60,7 +60,7 @@ def ingest_file(path: Path) -> str:
         ).scalar_one_or_none()
 
         if doc_id is None:
-            return "duplicate"
+            return "duplicate", None
 
         for page in pages:
             conn.execute(
@@ -77,14 +77,14 @@ def ingest_file(path: Path) -> str:
                 }
             )
     extract_entities(doc_id)
-    return status
+    return status, doc_id
 
 def ingest_folder(path: Path):
     counts = {"done": 0, "needs_ocr": 0, "failed": 0, "duplicate": 0}
 
     for pdf in path.glob("*.pdf"):
         try:
-            status = ingest_file(pdf)
+            status, _ = ingest_file(pdf)
             counts[status] += 1
         except Exception as e:
             counts["failed"] += 1
