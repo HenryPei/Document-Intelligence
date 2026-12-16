@@ -107,7 +107,7 @@ async function loadDocuments() {
     const response = await authFetch(`http://localhost:8000/documents/${docId}/summary`)
     if (!response.ok) {setSummary(null); return; }
     const data = await response.json()
-    setSummary(data.content)
+    setSummary(data)
   }
 
   const isSearching = results.length > 0 || query.length > 0;

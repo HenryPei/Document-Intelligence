@@ -215,3 +215,79 @@ def normalize_companies(project_id):
                 conn.execute(text(
                     "UPDATE documents SET company = :canonical WHERE project_id = :pid AND LOWER(company) = LOWER(:alias)"
                 ), {"canonical": org.name, "pid": project_id, "alias": alias})
+
+def _get_tables(doc_id):
+    with engine.connect() as conn:
+        row = conn.execute(text(
+            "SELECT content FROM analysis WHERE document_id = :doc_id AND analysis_type = 'tables'"
+        ), {"doc_id": doc_id}).fetchone()
+
+    if row:
+        return json.loads(row.content) if isinstance(row.content, str) else row.content
+    return []
+
+def extract_document(doc_id, project_id=None):
+    with engine.connect() as conn:
+        doc = conn.execute(text(
+            "SELECT doc_type FROM documents WHERE id = :doc_id"
+        ), {"doc_id": doc_id}).fetchone()
+
+    if not doc or not doc.doc_type:
+        return None
+    config = _get_project_config(project_id)
+    if not config:
+        return None
+    schemas = config.get("extraction_schemas", {})
+    schema = schemas.get(doc.doc_type)
+    if not schema:
+        return None
+    pages = _get_pages(doc_id)
+    if not pages:
+        return None
+    
+    tables = _get_tables(doc_id)
+    tables_text = ""
+    if tables:
+        tables_text = "\n\nTables found in document:\n" + json.dumps(tables, indent=2)
+
+    fields_block = "\n".join(
+        f'- "{f["name"]}": {f["description"]}' for f in schema["fields"]
+    )
+
+    prompt = f"""Extract the following fields from this document. Return ONLY valid JSON.
+             For each field, include the page number where you found it as "field_name_page".
+             If a field is not found, set it to null.
+
+             Fields to extract:
+             {fields_block}
+             {tables_text}
+
+             Document text:
+             """
+    text_content = "\n\n".join(p.text for p in pages)
+    result = _parse_json(_chat(prompt, text_content))
+    if result:
+        _store(doc_id, "extraction", result)
+    return result
+
+def extract_all(project_id):
+    with engine.connect() as conn:
+        docs = conn.execute(text("""
+            SELECT d.id FROM documents d
+            WHERE d.project_id = :pid
+            AND d.doc_type IS NOT NULL
+            AND d.id NOT IN (
+                SELECT DISTINCT document_id FROM analysis WHERE analysis_type = 'extraction'
+            )
+        """), {"pid": project_id}).fetchall()
+    for doc in docs:
+        try:
+            result = extract_document(doc.id, project_id)
+            if result:
+                print(f"  {doc.id}: extracted")
+            else:
+                print(f"  {doc.id}: skipped (info missing)")
+        except Exception as e:
+            print(f"  {doc.id}: ERROR {e}")
+        time.sleep(4)
+    print(f"Done. Processed {len(docs)} docs.")

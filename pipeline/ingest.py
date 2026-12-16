@@ -2,6 +2,8 @@ import hashlib
 import sys
 import traceback
 import shutil
+import pdfplumber
+import json
 from pathlib import Path
 
 from sqlalchemy import text
@@ -92,6 +94,50 @@ def ingest_folder(path: Path):
             traceback.print_exc()
 
     print(counts)
+
+def extract_tables(doc_id):
+    with engine.connect() as conn:
+        row = conn.execute(text(
+            "SELECT stored_path FROM documents where id = :doc_id"
+        ), {"doc_id": doc_id}).fetchone()
+    if not row:
+        return
+    tables_data = []
+    with pdfplumber.open(row.stored_path) as pdf:
+        for i, page in enumerate(pdf.pages):
+            page_tables = page.extract_tables()
+            for t_idx, table in enumerate(page_tables):
+                if table and len(table) > 1:
+                    tables_data.append({
+                        "page": i + 1,
+                        "table_index": t_idx,
+                        "headers": table[0],
+                        "rows": table[1:]
+                    })
+    with engine.begin() as conn:
+        conn.execute(text(
+            "DELETE from analysis WHERE document_id = :doc_id AND analysis_type = 'tables'"
+        ), {"doc_id": doc_id})
+        conn.execute(text(
+            "INSERT INTO analysis (document_id, analysis_type, content) VALUES (:doc_id, 'tables', :content)"
+        ), {"doc_id": doc_id, "content": json.dumps(tables_data)})
+
+def extract_tables_all():
+    with engine.connect() as conn:
+        docs = conn.execute(text("""
+            SELECT DISTINCT d.id FROM documents d
+            WHERE d.id NOT IN (
+                SELECT DISTINCT document_id FROM analysis WHERE analysis_type = 'tables'
+            )
+        """)).fetchall()
+    for doc in docs:
+        try:
+            extract_tables(doc.id)
+            print(f"Tables extracted: doc {doc.id}")
+        except Exception as e:
+            print(f"Failed doc {doc.id}: {e}")
+
+        
 
 if __name__ == "__main__":
     ingest_folder(Path(sys.argv[1]))

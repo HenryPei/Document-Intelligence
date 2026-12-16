@@ -1,10 +1,10 @@
 from fastapi import FastAPI, UploadFile, HTTPException, Header, Depends, BackgroundTasks, Query
 from sqlalchemy import text
 from pipeline.db import engine
-from pipeline.llm import summarize, summarize_all, classify_document, classify_all, normalize_companies
+from pipeline.llm import summarize, summarize_all, classify_document, classify_all, normalize_companies, extract_document, extract_all
 from fastapi.middleware.cors import CORSMiddleware
 from pathlib import Path
-from pipeline.ingest import ingest_file
+from pipeline.ingest import ingest_file, extract_tables, extract_tables_all
 import traceback
 import threading
 import json
@@ -24,8 +24,10 @@ async def lifespan(app):
         with engine.connect() as conn:
             projects = conn.execute(text("SELECT id FROM projects")).fetchall()
         for p in projects:
+            extract_tables_all()
             classify_all(p.id)
             normalize_companies(p.id)
+            extract_all(p.id)
         summarize_all()
     threading.Thread(target=startup, daemon=True).start()
     yield
@@ -227,8 +229,10 @@ async def upload_file_batch(
             status, doc_id = ingest_file(path, project_id=project_id)
             counts[status] += 1
             if status == "done" and doc_id:
+                background_tasks.add_task(extract_tables, doc_id)
                 background_tasks.add_task(classify_document, doc_id, project_id)
                 background_tasks.add_task(normalize_companies, project_id)
+                background_tasks.add_task(extract_document, doc_id, project_id)
                 background_tasks.add_task(summarize, doc_id)
         except Exception as e:
             counts["failed"] += 1
